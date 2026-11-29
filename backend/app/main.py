@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.analysis import analyze_graph
 from app.chem import graph_to_molblock, smiles_to_molblock
 
 app = FastAPI(title="OrgoSim")
@@ -49,6 +50,14 @@ def molecule_from_graph(req: GraphRequest):
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error))
     return {"molblock": molblock}
+
+
+@app.post("/api/analyze")
+def analyze(req: GraphRequest):
+    try:
+        return analyze_graph(req.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
 
 
 # Serve the website itself. This must come after the API routes.

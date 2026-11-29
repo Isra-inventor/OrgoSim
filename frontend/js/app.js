@@ -40,6 +40,7 @@
   let showLonePairs = true;
   let hoverId = null;
   let popupId = null;
+  let highlightIds = [];   // atoms highlighted from the info panel (a hovered functional group)
   let drag = null;      // {fromId, origin, startP, moved}
   let preview = null;   // {x1, y1, x2, y2}
   let mode = "draw";
@@ -59,6 +60,7 @@
 
   function save() {
     try { localStorage.setItem(STORAGE_KEY, M.snapshot(state)); } catch (e) { /* storage may be blocked */ }
+    if (window.OrgoPanel) window.OrgoPanel.schedule();
   }
 
   function load() {
@@ -217,6 +219,11 @@
         parts.push(`<circle cx="${atom.x}" cy="${atom.y}" r="15" fill="#e8e7fd" opacity="0.9"/>`);
       }
     }
+    for (const atom of state.atoms) {
+      if (highlightIds.includes(atom.id)) {
+        parts.push(`<circle cx="${atom.x}" cy="${atom.y}" r="17" fill="#fde68a" opacity="0.85"/>`);
+      }
+    }
     for (const bond of state.bonds) parts.push(bondMarkup(bond));
 
     if (preview) {
@@ -272,13 +279,14 @@
       .map(([value, label]) => chip(`data-charge="${value}"`, label, atom.charge === value)).join("");
     const elements = M.ELEMENTS.map((el) => chip(`data-element="${el}"`, el, atom.element === el)).join("");
     const bonds = M.bondOrderSum(state, atom.id);
+    const hybridization = window.OrgoPanel ? window.OrgoPanel.hybridization(atom.id) : null;
 
     popup.innerHTML =
       `<h4>Edit atom</h4>` +
       `<div class="row">${charges}${chip('data-action="delete"', "Delete", false, "danger")}</div>` +
       `<div class="row">${elements}</div>` +
       `<div class="info">Bonds ${bonds} &middot; hydrogens ${M.implicitHydrogens(state, atom)} ` +
-      `&middot; lone pairs ${M.lonePairCount(state, atom)}</div>`;
+      `&middot; lone pairs ${M.lonePairCount(state, atom)}${hybridization ? " &middot; " + hybridization : ""}</div>`;
     popup.style.display = "block";
 
     let left = atom.x + 30;
@@ -541,4 +549,10 @@
 
   load();
   render();
+  if (window.OrgoPanel) {
+    window.OrgoPanel.attach({
+      getState: () => state,
+      setHighlight: (ids) => { highlightIds = ids; render(); },
+    });
+  }
 })();

@@ -25,12 +25,13 @@ def smiles_to_molblock(smiles):
     return _embed_to_molblock(mol)
 
 
-def graph_to_molblock(graph):
-    """Build a 3D mol block from the editor's drawing.
+def graph_to_mol(graph):
+    """Build a validated RDKit molecule (no 3D yet) from the editor's drawing.
 
     graph = {"atoms": [{"id", "element", "charge"}, ...],
              "bonds": [{"a", "b", "order"}, ...]}
 
+    Returns (mol, id_of) where id_of maps RDKit atom index -> editor atom id.
     Raises ValueError with a readable message if the drawing is invalid.
     """
     atoms = graph.get("atoms", [])
@@ -86,6 +87,12 @@ def graph_to_molblock(graph):
     except Chem.MolSanitizeException as error:
         raise ValueError("That structure is not chemically valid: %s" % error)
 
+    return mol, id_of
+
+
+def graph_to_molblock(graph):
+    """Build a 3D mol block from the editor's drawing (see graph_to_mol for the format)."""
+    mol, _ = graph_to_mol(graph)
     molblock = _embed_to_molblock(mol)
     if molblock is None:
         raise ValueError("Could not build 3D coordinates for this structure.")

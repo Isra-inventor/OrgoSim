@@ -16,6 +16,8 @@
       <button data-mode="space">3D space-filling</button>
     </div>
 
+    <button class="info-toggle card active" id="infoToggle" title="Show or hide the information panel">Info</button>
+
     <svg id="canvas" class="draw"></svg>
     <div id="viewer"></div>
 
@@ -45,6 +47,11 @@
       <div class="grid elements" id="elements"></div>
     </aside>
 
+    <aside class="info card" id="info">
+      <div class="info-head">Molecule info</div>
+      <div class="info-body" id="infoBody"><p class="empty">Draw a molecule to see its formula, mass, functional groups and more.</p></div>
+    </aside>
+
     <div id="hint">
       <strong>Click anywhere to place an atom</strong>
       Drag from an atom to draw a bond &middot; click an atom to edit it
@@ -57,6 +64,7 @@
 
   <script src="vendor/3dmol/3Dmol-min.js"></script>
   <script src="js/model.js"></script>
+  <script src="js/panel.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
