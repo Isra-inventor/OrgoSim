@@ -466,7 +466,17 @@
     svg.style.visibility = is3d ? "hidden" : "visible";
   }
 
+  function webglAvailable() {
+    try {
+      const canvas = document.createElement("canvas");
+      return !!(canvas.getContext("webgl") || canvas.getContext("experimental-webgl"));
+    } catch (e) {
+      return false;
+    }
+  }
+
   function paint3D() {
+    if (!webglAvailable()) throw new Error("WebGL is turned off or unsupported in this browser.");
     if (!viewer) viewer = $3Dmol.createViewer(viewerEl, { backgroundColor: "#141a2b" });
     viewer.resize();
     viewer.clear();
@@ -489,6 +499,7 @@
     const graph = M.toGraph(state);
     const key = JSON.stringify(graph);
     if (key !== lastKey) {
+      toast("Building 3D structure...", false);
       let response;
       try {
         response = await fetch("/api/molecule/graph", {
@@ -502,7 +513,9 @@
       }
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        toast(typeof body.detail === "string" ? body.detail : "Could not build that structure.");
+        toast(typeof body.detail === "string"
+          ? body.detail
+          : "The server said no (HTTP " + response.status + "). Is it running the latest code?");
         return;
       }
       lastMolblock = (await response.json()).molblock;
@@ -515,7 +528,13 @@
 
   document.getElementById("modes").addEventListener("click", (e) => {
     const button = e.target.closest("button");
-    if (button) setMode(button.dataset.mode);
+    if (!button) return;
+    setMode(button.dataset.mode).catch((err) => {
+      console.error(err);
+      mode = "draw";
+      applyModeUI();
+      toast("3D view failed: " + err.message);
+    });
   });
 
   // ---------- start ----------
