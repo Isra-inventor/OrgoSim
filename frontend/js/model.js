@@ -14,6 +14,11 @@
   };
 
   const ELEMENTS = Object.keys(BASE_VALENCES);
+
+  // Pauling electronegativities.
+  const ELECTRONEGATIVITY = {
+    H: 2.20, B: 2.04, C: 2.55, N: 3.04, O: 3.44, F: 3.98, Si: 1.90, P: 2.19, S: 2.58, Cl: 3.16, Br: 2.96, I: 2.66,
+  };
   const CHARGE_LIMIT = 2;
 
   // A charge changes how many bonds an atom can hold:
@@ -162,21 +167,52 @@
     return { ok: true };
   }
 
-  // The JSON the backend expects (see graph_to_molblock in backend/app/chem.py).
-  function toGraph(state) {
+  // Separate molecules on the canvas are the connected groups of atoms.
+  function components(state) {
+    const seen = new Set();
+    const groups = [];
+    for (const atom of state.atoms) {
+      if (seen.has(atom.id)) continue;
+      const ids = [];
+      const stack = [atom.id];
+      seen.add(atom.id);
+      while (stack.length) {
+        const id = stack.pop();
+        ids.push(id);
+        for (const n of neighbors(state, id)) {
+          if (!seen.has(n.atom.id)) { seen.add(n.atom.id); stack.push(n.atom.id); }
+        }
+      }
+      const members = ids.map((id) => getAtom(state, id));
+      groups.push({
+        ids: ids.sort((a, b) => a - b),
+        bbox: {
+          x1: Math.min(...members.map((a) => a.x)), y1: Math.min(...members.map((a) => a.y)),
+          x2: Math.max(...members.map((a) => a.x)), y2: Math.max(...members.map((a) => a.y)),
+        },
+      });
+    }
+    return groups;
+  }
+
+  // The JSON the backend expects (see graph_to_mol in backend/app/chem.py).
+  // Pass `ids` to send just one molecule.
+  function toGraph(state, ids) {
+    const keep = ids ? new Set(ids) : null;
     return {
-      atoms: state.atoms.map((a) => ({
+      atoms: state.atoms.filter((a) => !keep || keep.has(a.id)).map((a) => ({
         id: a.id, element: a.element, x: a.x, y: a.y, charge: a.charge,
         lone_pairs: lonePairCount(state, a),
       })),
-      bonds: state.bonds.map((b) => ({ a: b.a, b: b.b, order: b.order })),
+      bonds: state.bonds.filter((b) => !keep || (keep.has(b.a) && keep.has(b.b)))
+        .map((b) => ({ a: b.a, b: b.b, order: b.order })),
     };
   }
 
   global.OrgoModel = {
-    ELEMENTS, VALENCE_ELECTRONS, allowedValences, maxValence, chargeText,
+    ELEMENTS, ELECTRONEGATIVITY, VALENCE_ELECTRONS, allowedValences, maxValence, chargeText,
     createState, snapshot, restore, getAtom, findBond, neighbors, bondOrderSum,
     implicitHydrogens, lonePairCount, hasRoom, roomMessage,
-    addAtom, removeAtom, removeBond, cycleBond, connect, setElement, setCharge, toGraph,
+    addAtom, removeAtom, removeBond, cycleBond, connect, setElement, setCharge, toGraph, components,
   };
 })(window);

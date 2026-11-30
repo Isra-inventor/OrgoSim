@@ -40,7 +40,14 @@
   let showLonePairs = true;
   let hoverId = null;
   let popupId = null;
-  let highlightIds = [];   // atoms highlighted from the info panel (a hovered functional group)
+  let highlightIds = [];   // atoms highlighted from the dock (a hovered functional group, a rotating bond...)
+  let selectedAnchor = null; // an atom id of the selected molecule (null = none chosen)
+  let hoverComp = null;      // first atom id of the molecule under the select tool
+  let marquee = null;        // {x1, y1, x2, y2} while dragging a selection rectangle
+  let chips = [];            // clickable (i) badges, one per molecule: {x, y, anchor}
+  let overlay = null;        // e.g. {type: "polarity"} requested by the dock
+  let showOrbitals = false;
+  let lastData = null;       // last 3D answer from the server (mol block + p-orbital geometry)
   let drag = null;      // {fromId, origin, startP, moved}
   let preview = null;   // {x1, y1, x2, y2}
   let mode = "draw";
@@ -60,7 +67,7 @@
 
   function save() {
     try { localStorage.setItem(STORAGE_KEY, M.snapshot(state)); } catch (e) { /* storage may be blocked */ }
-    if (window.OrgoPanel) window.OrgoPanel.schedule();
+    if (window.OrgoDock) window.OrgoDock.update();
   }
 
   function load() {
@@ -115,6 +122,28 @@
     const step = (SNAP_DEG * Math.PI) / 180;
     const angle = Math.round(Math.atan2(p.y - origin.y, p.x - origin.x) / step) * step;
     return { x: round1(origin.x + BOND_LEN * Math.cos(angle)), y: round1(origin.y + BOND_LEN * Math.sin(angle)) };
+  }
+
+  // ---------- molecules and selection ----------
+
+  // A "molecule" is a connected group of atoms. The selected one is what the dock and the 3D view use.
+  function currentSelection() {
+    const comps = M.components(state);
+    let comp = null;
+    if (selectedAnchor !== null) comp = comps.find((c) => c.ids.includes(selectedAnchor)) || null;
+    if (!comp && comps.length === 1) comp = comps[0];
+    return comp ? { ids: comp.ids, bbox: comp.bbox, graph: M.toGraph(state, comp.ids) } : null;
+  }
+
+  function openDock() {
+    if (document.getElementById("dock").classList.contains("closed")) document.getElementById("infoToggle").click();
+  }
+
+  function selectAnchor(id) {
+    selectedAnchor = id;
+    if (id !== null) openDock();
+    if (window.OrgoDock) window.OrgoDock.update();
+    render();
   }
 
   // ---------- changing the state (with undo) ----------
@@ -211,8 +240,53 @@
       `stroke="#1c2333" stroke-width="2.4" stroke-linecap="round"/>`).join("");
   }
 
+  function polarityMarkup(ids) {
+    const set = new Set(ids);
+    const out = [];
+    const net = {};
+    for (const bond of state.bonds) {
+      if (!set.has(bond.a)) continue;
+      const a = M.getAtom(state, bond.a), b = M.getAtom(state, bond.b);
+      const diff = Math.abs(M.ELECTRONEGATIVITY[a.element] - M.ELECTRONEGATIVITY[b.element]);
+      if (diff < 0.4) continue;
+      const neg = M.ELECTRONEGATIVITY[a.element] > M.ELECTRONEGATIVITY[b.element] ? a : b;
+      const pos = neg === a ? b : a;
+      const dx = neg.x - pos.x, dy = neg.y - pos.y, len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len, nx = -uy, ny = ux, off = 18;
+      const sx = pos.x + ux * len * 0.3 + nx * off, sy = pos.y + uy * len * 0.3 + ny * off;
+      const ex = pos.x + ux * len * 0.7 + nx * off, ey = pos.y + uy * len * 0.7 + ny * off;
+      out.push(`<line x1="${sx}" y1="${sy}" x2="${ex - ux * 7}" y2="${ey - uy * 7}" stroke="#e11d48" stroke-width="2.2" stroke-linecap="round"/>` +
+        `<polygon points="${ex},${ey} ${ex - ux * 9 + nx * 4.5},${ey - uy * 9 + ny * 4.5} ${ex - ux * 9 - nx * 4.5},${ey - uy * 9 - ny * 4.5}" fill="#e11d48"/>` +
+        `<line x1="${sx - nx * 4}" y1="${sy - ny * 4}" x2="${sx + nx * 4}" y2="${sy + ny * 4}" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/>`);
+      net[pos.id] = (net[pos.id] || 0) + diff;
+      net[neg.id] = (net[neg.id] || 0) - diff;
+    }
+    for (const id of Object.keys(net)) {
+      if (Math.abs(net[id]) < 0.4) continue;
+      const atom = M.getAtom(state, Number(id));
+      const negative = net[id] < 0;
+      const strong = Math.abs(net[id]) >= 1;
+      out.push(`<text x="${atom.x + 20}" y="${atom.y - 20}" text-anchor="middle" font-size="${strong ? 18 : 14}" font-weight="700" ` +
+        `fill="${negative ? "#e11d48" : "#2563eb"}">${negative ? "\u03b4\u207b" : "\u03b4\u207a"}</text>`);
+    }
+    return out.join("");
+  }
+
   function render() {
     const parts = [];
+    const comps = M.components(state);
+    const selection = currentSelection();
+    chips = [];
+    for (const comp of comps) {
+      const b = comp.bbox;
+      const selected = selection && selection.ids[0] === comp.ids[0];
+      if (selected || (tool === "select" && hoverComp === comp.ids[0])) {
+        parts.push(`<rect x="${b.x1 - 30}" y="${b.y1 - 30}" width="${b.x2 - b.x1 + 60}" height="${b.y2 - b.y1 + 60}" rx="18" ` +
+          `fill="#4f46e5" fill-opacity="${selected ? 0.05 : 0.03}" stroke="#4f46e5" stroke-opacity="${selected ? 1 : 0.45}" ` +
+          `stroke-width="1.6" stroke-dasharray="6 5"/>`);
+      }
+      chips.push({ x: b.x2 + 34, y: b.y1 - 34, anchor: comp.ids[0], selected: !!selected });
+    }
 
     for (const atom of state.atoms) {
       if (atom.id === hoverId || atom.id === popupId) {
@@ -248,6 +322,19 @@
       }
     }
 
+    if (overlay && overlay.type === "polarity" && selection) parts.push(polarityMarkup(selection.ids));
+
+    for (const chip of chips) {
+      parts.push(`<g style="cursor:pointer"><circle cx="${chip.x}" cy="${chip.y}" r="11" fill="${chip.selected ? "#4f46e5" : "#ffffff"}" ` +
+        `stroke="#4f46e5" stroke-width="1.6"/><text x="${chip.x}" y="${chip.y + 0.5}" text-anchor="middle" dominant-baseline="central" ` +
+        `font-size="13" font-weight="700" font-style="italic" fill="${chip.selected ? "#ffffff" : "#4f46e5"}">i</text></g>`);
+    }
+    if (marquee) {
+      parts.push(`<rect x="${Math.min(marquee.x1, marquee.x2)}" y="${Math.min(marquee.y1, marquee.y2)}" ` +
+        `width="${Math.abs(marquee.x2 - marquee.x1)}" height="${Math.abs(marquee.y2 - marquee.y1)}" fill="#4f46e5" fill-opacity="0.06" ` +
+        `stroke="#4f46e5" stroke-dasharray="4 4"/>`);
+    }
+
     svg.innerHTML = parts.join("");
     hint.classList.toggle("hidden", state.atoms.length > 0 || drag !== null);
     document.querySelector('[data-action="undo"]').disabled = undoStack.length === 0;
@@ -279,7 +366,7 @@
       .map(([value, label]) => chip(`data-charge="${value}"`, label, atom.charge === value)).join("");
     const elements = M.ELEMENTS.map((el) => chip(`data-element="${el}"`, el, atom.element === el)).join("");
     const bonds = M.bondOrderSum(state, atom.id);
-    const hybridization = window.OrgoPanel ? window.OrgoPanel.hybridization(atom.id) : null;
+    const hybridization = window.OrgoDock ? window.OrgoDock.hybridization(atom.id) : null;
 
     popup.innerHTML =
       `<h4>Edit atom</h4>` +
@@ -319,7 +406,18 @@
     if (e.button !== 0 || mode !== "draw") return;
     if (popupId !== null) closePopup();
     const p = pointer(e);
+    const chip = chips.find((c) => Math.hypot(c.x - p.x, c.y - p.y) <= 14);
+    if (chip) { selectAnchor(chip.anchor); return; }
     const atom = atomAt(p);
+
+    if (tool === "select") {
+      if (atom) { selectAnchor(atom.id); return; }
+      const hitBond = bondAt(p);
+      if (hitBond) { selectAnchor(hitBond.a); return; }
+      marquee = { x1: p.x, y1: p.y, x2: p.x, y2: p.y };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
 
     if (tool === "erase") {
       if (atom) mutate((s) => M.removeAtom(s, atom.id));
@@ -345,6 +443,15 @@
     if (mode !== "draw") return;
     const p = pointer(e);
 
+    if (marquee) { marquee.x2 = p.x; marquee.y2 = p.y; render(); return; }
+    if (tool === "select") {
+      const under = atomAt(p);
+      let id = null;
+      if (under) id = M.components(state).find((c) => c.ids.includes(under.id)).ids[0];
+      if (id !== hoverComp) { hoverComp = id; render(); }
+      return;
+    }
+
     if (drag) {
       if (!drag.moved && Math.hypot(p.x - drag.startP.x, p.y - drag.startP.y) > DRAG_MIN) drag.moved = true;
       if (drag.moved) {
@@ -365,7 +472,26 @@
     if (id !== hoverId) { hoverId = id; render(); }
   });
 
+  function finishMarquee() {
+    const m = marquee;
+    marquee = null;
+    const x1 = Math.min(m.x1, m.x2), x2 = Math.max(m.x1, m.x2), y1 = Math.min(m.y1, m.y2), y2 = Math.max(m.y1, m.y2);
+    let best = null, bestCount = 0;
+    if (x2 - x1 > 4 || y2 - y1 > 4) {
+      for (const comp of M.components(state)) {
+        const count = comp.ids.filter((id) => {
+          const a = M.getAtom(state, id);
+          return a.x >= x1 && a.x <= x2 && a.y >= y1 && a.y <= y2;
+        }).length;
+        if (count > bestCount) { best = comp; bestCount = count; }
+      }
+    }
+    if (best) selectAnchor(best.ids[0]);
+    else selectAnchor(null);
+  }
+
   svg.addEventListener("pointerup", (e) => {
+    if (marquee) { finishMarquee(); return; }
     if (!drag) return;
     const d = drag;
     const p = pointer(e);
@@ -395,7 +521,7 @@
   });
 
   svg.addEventListener("pointerleave", () => {
-    if (!drag && hoverId !== null) { hoverId = null; render(); }
+    if (!drag && (hoverId !== null || hoverComp !== null)) { hoverId = null; hoverComp = null; render(); }
   });
 
   // ---------- keyboard ----------
@@ -483,15 +609,94 @@
     }
   }
 
+  // To see p orbitals the molecule must be seen edge-on, with the lobes pointing up and down.
+  // This rotates the coordinates (mol block, orbital centres and axes) so the p axis is vertical,
+  // then tilts the view a little so the lobes don't sit exactly in front of each other.
+  function rotationBetween(from, to) {
+    const cross = [from[1] * to[2] - from[2] * to[1], from[2] * to[0] - from[0] * to[2], from[0] * to[1] - from[1] * to[0]];
+    const c = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
+    if (c < -0.9999) return [[1, 0, 0], [0, -1, 0], [0, 0, -1]];
+    const k = 1 / (1 + c);
+    const [x, y, z] = cross;
+    return [
+      [1 - k * (y * y + z * z), -z + k * x * y, y + k * x * z],
+      [z + k * x * y, 1 - k * (x * x + z * z), -x + k * y * z],
+      [-y + k * x * z, x + k * y * z, 1 - k * (x * x + y * y)],
+    ];
+  }
+
+  function applyMatrix(R, v) {
+    return [R[0][0] * v[0] + R[0][1] * v[1] + R[0][2] * v[2], R[1][0] * v[0] + R[1][1] * v[1] + R[1][2] * v[2],
+      R[2][0] * v[0] + R[2][1] * v[1] + R[2][2] * v[2]];
+  }
+
+  let alignedCache = { source: null, value: null };
+  function alignedForOrbitals(data) {
+    if (alignedCache.source === data) return alignedCache.value;
+    const orbitals = data.p_orbitals;
+    if (!orbitals.length) return data;
+    const ref = orbitals[0].axis;
+    let sum = [0, 0, 0];
+    for (const o of orbitals) {
+      const s = o.axis[0] * ref[0] + o.axis[1] * ref[1] + o.axis[2] * ref[2] < 0 ? -1 : 1;
+      sum = [sum[0] + s * o.axis[0], sum[1] + s * o.axis[1], sum[2] + s * o.axis[2]];
+    }
+    const length = Math.hypot(sum[0], sum[1], sum[2]) || 1;
+    const up = rotationBetween([sum[0] / length, sum[1] / length, sum[2] / length], [0, 1, 0]);
+    const tilt = (22 * Math.PI) / 180;
+    const R = [[1, 0, 0], [0, Math.cos(tilt), -Math.sin(tilt)], [0, Math.sin(tilt), Math.cos(tilt)]];
+    const full = (v) => applyMatrix(R, applyMatrix(up, v));
+
+    const lines = data.molblock.split("\n");
+    const atomCount = parseInt(lines[3].substr(0, 3), 10);
+    for (let i = 0; i < atomCount; i++) {
+      const line = lines[4 + i];
+      const v = full([parseFloat(line.substr(0, 10)), parseFloat(line.substr(10, 10)), parseFloat(line.substr(20, 10))]);
+      lines[4 + i] = v.map((c) => c.toFixed(4).padStart(10)).join("") + line.substr(30);
+    }
+    const value = {
+      molblock: lines.join("\n"),
+      p_orbitals: orbitals.map((o) => ({ atom: o.atom, center: full(o.center), axis: applyMatrix(R, applyMatrix(up, o.axis)) })),
+      p_links: data.p_links,
+    };
+    alignedCache = { source: data, value };
+    return value;
+  }
+
   function paint3D() {
     if (!webglAvailable()) throw new Error("WebGL is turned off or unsupported in this browser.");
     if (!viewer) viewer = $3Dmol.createViewer(viewerEl, { backgroundColor: "#141a2b" });
+    const data = showOrbitals && lastData ? alignedForOrbitals(lastData) : lastData;
     viewer.resize();
     viewer.clear();
-    viewer.addModel(lastMolblock, "sdf");
+    viewer.addModel(data.molblock, "sdf");
     viewer.setStyle({}, STYLES_3D[mode]);
+    if (showOrbitals) drawOrbitals(data);
     viewer.zoomTo();
     viewer.render();
+  }
+
+  // Schematic p orbitals: two lobes per sp2 atom, blue and orange for the two phases. Neighbouring
+  // lobes that line up get a green bridge (they can overlap); twisted ones get a red one.
+  function drawOrbitals(data) {
+    const LOBE = 0.9;
+    const point = (o, side) => ({
+      x: o.center[0] + side * o.axis[0] * LOBE, y: o.center[1] + side * o.axis[1] * LOBE, z: o.center[2] + side * o.axis[2] * LOBE,
+    });
+    const byAtom = {};
+    for (const o of data.p_orbitals) {
+      byAtom[o.atom] = o;
+      viewer.addSphere({ center: point(o, 1), radius: 0.48, color: "#3b82f6", alpha: 0.7 });
+      viewer.addSphere({ center: point(o, -1), radius: 0.48, color: "#f97316", alpha: 0.7 });
+    }
+    for (const link of data.p_links) {
+      const a = byAtom[link.a], b = byAtom[link.b];
+      const good = link.alignment >= 0.85;
+      for (const side of [1, -1]) {
+        viewer.addCylinder({ start: point(a, side), end: point(b, side), radius: good ? 0.13 : 0.07,
+          color: good ? "#22c55e" : "#ef4444", alpha: good ? 0.7 : 0.55, fromCap: 1, toCap: 1 });
+      }
+    }
   }
 
   async function setMode(next) {
@@ -502,9 +707,11 @@
     if (mode !== "draw") { mode = next; applyModeUI(); paint3D(); return; }
 
     if (!state.atoms.length) { toast("Draw a molecule first.", false); return; }
+    const selection = currentSelection();
+    if (!selection) { toast("Several molecules are drawn. Select one first (click its \u24d8).", false); return; }
 
-    // Ask the server (RDKit) to build the 3D structure from our drawing.
-    const graph = M.toGraph(state);
+    // Ask the server (RDKit) to build the 3D structure from the selected molecule.
+    const graph = selection.graph;
     const key = JSON.stringify(graph);
     if (key !== lastKey) {
       toast("Building 3D structure...", false);
@@ -526,7 +733,8 @@
           : "The server said no (HTTP " + response.status + "). Is it running the latest code?");
         return;
       }
-      lastMolblock = (await response.json()).molblock;
+      lastData = await response.json();
+      lastMolblock = lastData.molblock;
       lastKey = key;
     }
     mode = next;
@@ -545,14 +753,29 @@
     });
   });
 
+  const orbitalsToggle = document.getElementById("orbitalsToggle");
+  orbitalsToggle.addEventListener("click", () => {
+    if (!lastData || !lastData.p_orbitals.length) {
+      toast("This molecule has no p orbitals to show: every atom is sp\u00b3.", false);
+      return;
+    }
+    showOrbitals = !showOrbitals;
+    orbitalsToggle.classList.toggle("active", showOrbitals);
+    document.getElementById("orbitalsLegend").style.display = showOrbitals ? "block" : "none";
+    paint3D();
+  });
+
   // ---------- start ----------
 
   load();
   render();
-  if (window.OrgoPanel) {
-    window.OrgoPanel.attach({
+  if (window.OrgoDock) {
+    window.OrgoDock.attach({
       getState: () => state,
+      getSelection: currentSelection,
       setHighlight: (ids) => { highlightIds = ids; render(); },
+      setOverlay: (value) => { overlay = value; render(); },
+      toast: toast,
     });
   }
 })();

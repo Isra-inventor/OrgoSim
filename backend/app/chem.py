@@ -8,12 +8,93 @@ BOND_TYPES = {
 }
 
 
-def _embed_to_molblock(mol):
-    """Add hydrogens, generate 3D coordinates, return a mol block (or None on failure)."""
+def _embed(mol):
+    """Add hydrogens and generate 3D coordinates. Returns the new molecule, or None on failure."""
     mol = Chem.AddHs(mol)
     if AllChem.EmbedMolecule(mol, randomSeed=42) == -1:
         return None
-    return Chem.MolToMolBlock(mol)
+    return mol
+
+
+def _embed_to_molblock(mol):
+    """Add hydrogens, generate 3D coordinates, return a mol block (or None on failure)."""
+    embedded = _embed(mol)
+    return None if embedded is None else Chem.MolToMolBlock(embedded)
+
+
+# ---- schematic p orbitals ----
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _unit(a):
+    length = _dot(a, a) ** 0.5 or 1.0
+    return (a[0] / length, a[1] / length, a[2] / length)
+
+
+def p_orbital_data(mol_h):
+    """Where the p orbitals point on every sp2 atom, and how well neighbouring ones line up.
+
+    A p orbital is perpendicular to the plane of the atom's neighbours. Atoms with a single
+    neighbour (the O of C=O) borrow the axis of that neighbour. These are schematic lobes, not
+    electron densities.
+    """
+    conf = mol_h.GetConformer()
+
+    def pos(i):
+        p = conf.GetAtomPosition(i)
+        return (p.x, p.y, p.z)
+
+    sp2 = [a.GetIdx() for a in mol_h.GetAtoms()
+           if a.GetAtomicNum() > 1 and a.GetHybridization() == Chem.HybridizationType.SP2]
+    axes = {}
+    for i in sp2:
+        neighbours = [n.GetIdx() for n in mol_h.GetAtomWithIdx(i).GetNeighbors()]
+        if len(neighbours) >= 2:
+            v1 = _sub(pos(neighbours[0]), pos(i))
+            v2 = _sub(pos(neighbours[1]), pos(i))
+            axes[i] = _unit(_cross(v1, v2))
+    for i in sp2:
+        if i not in axes:
+            neighbours = [n.GetIdx() for n in mol_h.GetAtomWithIdx(i).GetNeighbors()]
+            if len(neighbours) == 1 and neighbours[0] in axes:
+                axes[i] = axes[neighbours[0]]
+
+    # Point neighbouring axes the same way so adjacent lobes get matching colours (same phase).
+    seen = set()
+    for start in axes:
+        if start in seen:
+            continue
+        seen.add(start)
+        stack = [start]
+        while stack:
+            i = stack.pop()
+            for n in mol_h.GetAtomWithIdx(i).GetNeighbors():
+                j = n.GetIdx()
+                if j in axes and j not in seen:
+                    if _dot(axes[i], axes[j]) < 0:
+                        axes[j] = tuple(-c for c in axes[j])
+                    seen.add(j)
+                    stack.append(j)
+
+    orbitals = [{"atom": i, "center": [round(c, 3) for c in pos(i)], "axis": [round(c, 4) for c in axes[i]]}
+                for i in sorted(axes)]
+    links = []
+    for bond in mol_h.GetBonds():
+        i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+        if i in axes and j in axes:
+            links.append({"a": i, "b": j, "alignment": round(abs(_dot(axes[i], axes[j])), 3),
+                          "order": bond.GetBondTypeAsDouble()})
+    return orbitals, links
 
 
 def smiles_to_molblock(smiles):
@@ -97,3 +178,13 @@ def graph_to_molblock(graph):
     if molblock is None:
         raise ValueError("Could not build 3D coordinates for this structure.")
     return molblock
+
+
+def graph_to_3d(graph):
+    """The 3D structure plus the schematic p-orbital geometry, for the 3D view."""
+    mol, _ = graph_to_mol(graph)
+    embedded = _embed(mol)
+    if embedded is None:
+        raise ValueError("Could not build 3D coordinates for this structure.")
+    orbitals, links = p_orbital_data(embedded)
+    return {"molblock": Chem.MolToMolBlock(embedded), "p_orbitals": orbitals, "p_links": links}

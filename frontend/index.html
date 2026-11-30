@@ -16,7 +16,8 @@
       <button data-mode="space">3D space-filling</button>
     </div>
 
-    <button class="info-toggle card active" id="infoToggle" title="Show or hide the information panel">Info</button>
+    <button class="info-toggle card active" id="infoToggle" title="Show or hide the lens dock">Explore</button>
+    <button class="orb-toggle card" id="orbitalsToggle" title="Show schematic p orbitals">p orbitals</button>
 
     <svg id="canvas" class="draw"></svg>
     <div id="viewer"></div>
@@ -29,6 +30,9 @@
         </button>
         <button class="tile" data-tool="erase" title="Erase atoms and bonds">
           <svg viewBox="0 0 24 24"><path d="M5 15l8-8 6 6-5 5H8z"/><path d="M10 20h10"/></svg><small>erase</small>
+        </button>
+        <button class="tile" data-tool="select" title="Select a molecule: click it, or drag a box around it">
+          <svg viewBox="0 0 24 24"><path d="M5 4l5 15 2.2-6.2L18.5 10.6z"/></svg><small>select</small>
         </button>
         <button class="tile active" data-action="lonepairs" title="Show lone pairs">
           <svg viewBox="0 0 24 24"><circle class="fill" cx="8.5" cy="12" r="2.4"/><circle class="fill" cx="15.5" cy="12" r="2.4"/></svg><small>lone pairs</small>
@@ -47,9 +51,10 @@
       <div class="grid elements" id="elements"></div>
     </aside>
 
-    <aside class="info card" id="info">
-      <div class="info-head">Molecule info</div>
-      <div class="info-body" id="infoBody"><p class="empty">Draw a molecule to see its formula, mass, functional groups and more.</p></div>
+    <aside class="dock card" id="dock">
+      <div class="dock-head"><span id="dockTitle">Molecule</span></div>
+      <div class="dock-tabs" id="dockTabs"></div>
+      <div class="dock-body" id="dockBody"><p class="empty">Draw a molecule, then select it to explore it.</p></div>
     </aside>
 
     <div id="hint">
@@ -59,12 +64,20 @@
 
     <div id="popup" class="card"></div>
     <div id="toast"></div>
-    <div class="footnote">Ctrl+Z undo &middot; hover an atom and press N, O, S&hellip; to change it</div>
+    <div class="orb-legend" id="orbitalsLegend">Blue / orange: the two phases of each p lobe.<br>
+      Green bridge: lobes line up and can overlap (conjugation). Red: twisted, poor overlap. Schematic, not electron density.</div>
+    <div class="footnote">Ctrl+Z undo &middot; hover an atom and press N, O, S&hellip; to change it &middot; click &#9432; to explore a molecule</div>
   </div>
 
   <script src="vendor/3dmol/3Dmol-min.js"></script>
   <script src="js/model.js"></script>
-  <script src="js/panel.js"></script>
+  <script src="js/draw.js"></script>
+  <script src="js/dock.js"></script>
+  <script src="js/lens-facts.js"></script>
+  <script src="js/lens-resonance.js"></script>
+  <script src="js/lens-stereo.js"></script>
+  <script src="js/lens-conformers.js"></script>
+  <script src="js/lens-polarity.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

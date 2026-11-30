@@ -116,3 +116,42 @@ def test_hybridization_follows_delocalised_lone_pairs():
     alcohol_oh = [a for a in analyze("CCO")["atoms"] if a["element"] == "O"][0]
     assert acid_oh["hybridization"] == "sp2"
     assert alcohol_oh["hybridization"] == "sp3"
+
+
+# ---- groups added after the audit ----
+
+@pytest.mark.parametrize("smiles, expected", [
+    ("C=CO", {"Alkene", "Enol"}),
+    ("CS(C)=O", {"Sulfoxide"}),
+    ("C[N+](C)(C)C", {"Ammonium"}),
+    ("CC(=O)OC(C)=O", {"Anhydride"}),        # no longer mislabelled as an ester
+    ("O=C=O", set()),
+])
+def test_groups_found_by_the_audit(smiles, expected):
+    assert group_names(smiles) == expected
+
+
+# ---- hybridization: electron count vs delocalised lone pairs ----
+
+def test_electron_count_hybridization_and_delocalisation_flag():
+    amide_n = [a for a in analyze("CC(N)=O")["atoms"] if a["element"] == "N"][0]
+    assert amide_n["by_electron_count"] == "sp3" and amide_n["hybridization"] == "sp2" and amide_n["delocalised"]
+    amine_n = [a for a in analyze("CCN")["atoms"] if a["element"] == "N"][0]
+    assert amine_n["by_electron_count"] == "sp3" and amine_n["hybridization"] == "sp3" and not amine_n["delocalised"]
+    carbonyl_o = [a for a in analyze("CC=O")["atoms"] if a["element"] == "O"][0]
+    assert carbonyl_o["by_electron_count"] == "sp2" and not carbonyl_o["delocalised"]
+
+
+# ---- which lenses apply (the dock switches them on and off automatically) ----
+
+def test_lenses_available_for_butane():
+    lenses = analyze("CCCC")["lenses"]
+    assert lenses["resonance"] == 0 and lenses["stereoisomers"] == 0 and lenses["polarity"] == 0
+    assert len(lenses["conformations"]) == 3
+
+
+def test_lenses_available_for_acetate_and_butanol():
+    acetate = analyze("CC(=O)[O-]")["lenses"]
+    assert acetate["resonance"] == 2 and acetate["stereoisomers"] == 0
+    butanol = analyze("CCC(C)O")["lenses"]
+    assert butanol["stereoisomers"] == 2 and butanol["resonance"] == 0
