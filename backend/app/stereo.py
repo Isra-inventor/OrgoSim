@@ -38,6 +38,14 @@ def _draw_svg(mol):
     return svg
 
 
+def render_molecule(mol):
+    """A wedge drawing (SVG) of a molecule with CIP labels, plus its SMILES."""
+    m = Chem.Mol(mol)
+    rdCIPLabeler.AssignCIPLabels(m)
+    rdDepictor.Compute2DCoords(m)
+    return {"svg": _draw_svg(m), "smiles": Chem.MolToSmiles(m)}
+
+
 def enumerate_stereoisomers(graph, draw=True):
     mol, id_of = graph_to_mol(graph)
     elements = Chem.FindPotentialStereo(mol)
@@ -46,12 +54,13 @@ def enumerate_stereoisomers(graph, draw=True):
     if not elements:
         return {"count": 1, "centers": 0, "double_bonds": 0, "isomers": [], "truncated": False}
 
-    options = StereoEnumerationOptions(onlyUnassigned=True, unique=True, maxIsomers=MAX_ISOMERS + 1)
+    options = StereoEnumerationOptions(onlyUnassigned=False, unique=True, maxIsomers=MAX_ISOMERS + 1)
     found = list(EnumerateStereoisomers(mol, options=options))
     truncated = len(found) > MAX_ISOMERS
     found = found[:MAX_ISOMERS]
 
     smiles = [Chem.MolToSmiles(m) for m in found]
+    drawn = Chem.MolToSmiles(mol)   # the configuration the wedges describe (if every centre is specified)
     isomers = []
     for position, m in enumerate(found):
         rdCIPLabeler.AssignCIPLabels(m)
@@ -84,6 +93,7 @@ def enumerate_stereoisomers(graph, draw=True):
             "achiral": bool(achiral),
             "enantiomer": partner,
             "smiles": smiles[position],
+            "as_drawn": smiles[position] == drawn,
         })
     return {"count": len(isomers), "centers": len(centers), "double_bonds": len(double_bonds),
             "isomers": isomers, "truncated": truncated}

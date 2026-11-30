@@ -31,6 +31,9 @@
         <button class="tile" data-tool="erase" title="Erase atoms and bonds">
           <svg viewBox="0 0 24 24"><path d="M5 15l8-8 6 6-5 5H8z"/><path d="M10 20h10"/></svg><small>erase</small>
         </button>
+        <button class="tile" data-tool="wedge" title="Wedge / dash: click a bond near its stereocentre end. Click again: wedge, dash, plain">
+          <svg viewBox="0 0 24 24"><path class="fill" d="M4 12 L20 6 L20 18 Z"/></svg><small>wedge</small>
+        </button>
         <button class="tile" data-tool="select" title="Select a molecule: click it, or drag a box around it">
           <svg viewBox="0 0 24 24"><path d="M5 4l5 15 2.2-6.2L18.5 10.6z"/></svg><small>select</small>
         </button>
@@ -78,6 +81,7 @@
   <script src="js/lens-stereo.js"></script>
   <script src="js/lens-conformers.js"></script>
   <script src="js/lens-polarity.js"></script>
+  <script src="js/lens-reactions.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

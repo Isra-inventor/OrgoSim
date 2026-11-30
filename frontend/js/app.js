@@ -224,6 +224,26 @@
     return angles;
   }
 
+  // A wedge is a filled triangle, a dash is a set of short lines that widen; the narrow end is the stereocentre.
+  function wedgeMarkup(bond, a, b, ux, uy, nx, ny, gapA, gapB) {
+    const fromA = bond.wedge.from === a.id;
+    const from = fromA ? a : b, to = fromA ? b : a;
+    const dir = fromA ? 1 : -1;
+    const gapFrom = fromA ? gapA : gapB, gapTo = fromA ? gapB : gapA;
+    const sx = from.x + dir * ux * gapFrom, sy = from.y + dir * uy * gapFrom;
+    const ex = to.x - dir * ux * gapTo, ey = to.y - dir * uy * gapTo;
+    if (bond.wedge.type === "up") {
+      return `<polygon points="${sx},${sy} ${ex + nx * 5},${ey + ny * 5} ${ex - nx * 5},${ey - ny * 5}" fill="#1c2333" stroke="#1c2333" stroke-linejoin="round"/>`;
+    }
+    const lines = [];
+    for (let i = 0; i < 7; i++) {
+      const t = (i + 0.7) / 7.4;
+      const x = sx + (ex - sx) * t, y = sy + (ey - sy) * t, half = 0.9 + 4.4 * t;
+      lines.push(`<line x1="${x + nx * half}" y1="${y + ny * half}" x2="${x - nx * half}" y2="${y - ny * half}" stroke="#1c2333" stroke-width="1.9" stroke-linecap="round"/>`);
+    }
+    return lines.join("");
+  }
+
   function bondMarkup(bond) {
     const a = M.getAtom(state, bond.a), b = M.getAtom(state, bond.b);
     const dx = b.x - a.x, dy = b.y - a.y;
@@ -234,6 +254,7 @@
     const gapB = labelVisible(b) ? LABEL_GAP : 0;
     const x1 = a.x + ux * gapA, y1 = a.y + uy * gapA;
     const x2 = b.x - ux * gapB, y2 = b.y - uy * gapB;
+    if (bond.wedge && bond.order === 1) return wedgeMarkup(bond, a, b, ux, uy, nx, ny, gapA, gapB);
     const offsets = bond.order === 1 ? [0] : bond.order === 2 ? [-3.5, 3.5] : [-5, 0, 5];
     return offsets.map((o) =>
       `<line x1="${x1 + nx * o}" y1="${y1 + ny * o}" x2="${x2 + nx * o}" y2="${y2 + ny * o}" ` +
@@ -409,6 +430,15 @@
     const chip = chips.find((c) => Math.hypot(c.x - p.x, c.y - p.y) <= 14);
     if (chip) { selectAnchor(chip.anchor); return; }
     const atom = atomAt(p);
+
+    if (tool === "wedge") {
+      const target = bondAt(p);
+      if (!target) { toast("Click a bond to make it a wedge or a dash (click near the stereocentre end).", false); return; }
+      const a = M.getAtom(state, target.a), b = M.getAtom(state, target.b);
+      const fromId = Math.hypot(p.x - a.x, p.y - a.y) <= Math.hypot(p.x - b.x, p.y - b.y) ? a.id : b.id;
+      mutate((s) => M.cycleWedge(s, M.findBond(s, target.a, target.b), fromId));
+      return;
+    }
 
     if (tool === "select") {
       if (atom) { selectAnchor(atom.id); return; }

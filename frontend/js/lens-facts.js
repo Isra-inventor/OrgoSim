@@ -62,6 +62,12 @@
     if (a.stereocenters === 0) {
       html += '<p class="empty small">No possible stereocenters.</p>';
     } else {
+      const specified = a.stereo_drawn.filter((c) => c.code !== "?");
+      html += row("As drawn", specified.length === a.stereocenters
+        ? specified.map((c) => c.code).join(", ")
+        : specified.length ? specified.length + " of " + a.stereocenters + " centers specified" : "not specified",
+        specified.length === 0 ? "Use the wedge tool on the bonds around each stereocenter to say which enantiomer you mean. " +
+          "The 3D view and the Stereo lens will follow it." : "R/S read from your wedges and dashes. The 3D view uses this configuration.");
       html += row("Possible stereocenters", String(a.stereocenters),
         "Up to 2<sup>" + a.stereocenters + "</sup> = " + Math.pow(2, a.stereocenters) +
         " stereoisomers (fewer if the molecule has symmetry, such as a meso compound). Open the Stereo lens to see them.");

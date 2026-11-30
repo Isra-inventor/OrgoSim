@@ -1,4 +1,4 @@
-// Draws skeletal structures as SVG markup. Used by the lens dock (resonance stage, thumbnails).
+// Draws skeletal structures as SVG markup. Used by the lens dock (resonance and reaction stages, thumbnails).
 // The main canvas in app.js has its own copy of this logic; unifying the two is a good later cleanup.
 (function () {
   "use strict";
@@ -13,27 +13,37 @@
   const ARROW = "#e11d48";
 
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const byId = (atoms) => { const m = {}; for (const a of atoms) m[a.id] = a; return m; };
+  const keyOf = (b) => Math.min(b.a, b.b) + "-" + Math.max(b.a, b.b);
 
-  // A model state (what model.js works on) from the drawn atoms plus one contributor's charges and bonds.
+  // A model state (what model.js works on) from the drawn atoms plus one structure's charges and bonds.
+  // `contributor.atoms` says which atoms exist in this state, `positions` (optional) where they are.
+  // Bonds of order 0 are kept in `allBonds` so a bond that is forming or breaking can be drawn between two states.
   function stateFrom(baseAtoms, contributor) {
     const charges = {};
     for (const a of contributor.atoms) charges[a.id] = a.charge;
-    return {
-      atoms: baseAtoms.map((a) => ({ id: a.id, element: a.element, x: a.x, y: a.y, charge: charges[a.id] || 0 })),
-      bonds: contributor.bonds.map((b) => ({ a: b.a, b: b.b, order: b.order })),
-      nextId: 0,
-    };
+    const positions = contributor.positions || {};
+    const present = baseAtoms.filter((a) => charges[a.id] !== undefined);
+    const atoms = present.map((a) => {
+      const p = positions[a.id];
+      return { id: a.id, element: a.element, x: p ? p[0] : a.x, y: p ? p[1] : a.y, charge: charges[a.id] };
+    });
+    const bondOf = (b) => ({ a: b.a, b: b.b, order: b.order, wedge: b.wedge || null, wedge_from: b.wedge_from || null });
+    const allBonds = contributor.bonds.map(bondOf);
+    return { atoms, bonds: allBonds.filter((b) => b.order > 0), allBonds, nextId: 0 };
   }
 
-  // Scale and centre the atoms so they fit a W x H box.
+  // Scale and centre the points so they fit a W x H box. `atoms` may include extra points (ids optional)
+  // so the view stays still while atoms move.
   function fit(atoms, W, H, pad, maxScale) {
     const xs = atoms.map((a) => a.x), ys = atoms.map((a) => a.y);
     const x1 = Math.min(...xs), x2 = Math.max(...xs), y1 = Math.min(...ys), y2 = Math.max(...ys);
     const s = Math.min((W - 2 * pad) / Math.max(x2 - x1, 1), (H - 2 * pad) / Math.max(y2 - y1, 1), maxScale || 1);
     const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-    const place = {};
-    for (const a of atoms) place[a.id] = { x: (a.x - cx) * s + W / 2, y: (a.y - cy) * s + H / 2 };
-    return { W, H, s, at: (id) => place[id] };
+    const place = (x, y) => ({ x: (x - cx) * s + W / 2, y: (y - cy) * s + H / 2 });
+    const located = {};
+    for (const a of atoms) if (a.id !== undefined) located[a.id] = place(a.x, a.y);
+    return { W, H, s, place, at: (id) => located[id] };
   }
 
   function labelVisible(state, atom) {
@@ -70,7 +80,31 @@
     return angles;
   }
 
-  function bondLines(view, a, b, order, gapA, gapB, opacity) {
+  // A wedge is a filled triangle, a dash is a set of short lines that widen; the narrow end is the stereocentre.
+  function wedgeLines(view, a, b, kind, fromId, gapA, gapB) {
+    const p = view.at(a.id), q = view.at(b.id);
+    const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+    if (!len) return "";
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    const fromA = fromId === a.id;
+    const dir = fromA ? 1 : -1;
+    const from = fromA ? p : q, to = fromA ? q : p;
+    const gapFrom = fromA ? gapA : gapB, gapTo = fromA ? gapB : gapA;
+    const sx = from.x + dir * ux * gapFrom, sy = from.y + dir * uy * gapFrom;
+    const ex = to.x - dir * ux * gapTo, ey = to.y - dir * uy * gapTo;
+    if (kind === "up") {
+      return `<polygon points="${sx},${sy} ${ex + nx * 4.6},${ey + ny * 4.6} ${ex - nx * 4.6},${ey - ny * 4.6}" fill="${INK}" stroke="${INK}" stroke-linejoin="round"/>`;
+    }
+    const out = [];
+    for (let i = 0; i < 6; i++) {
+      const t = (i + 0.7) / 6.4;
+      const x = sx + (ex - sx) * t, y = sy + (ey - sy) * t, half = 0.8 + 4 * t;
+      out.push(`<line x1="${x + nx * half}" y1="${y + ny * half}" x2="${x - nx * half}" y2="${y - ny * half}" stroke="${INK}" stroke-width="1.7" stroke-linecap="round"/>`);
+    }
+    return out.join("");
+  }
+
+  function bondLines(view, a, b, order, gapA, gapB) {
     const p = view.at(a.id), q = view.at(b.id);
     const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
     if (!len) return "";
@@ -78,66 +112,101 @@
     const x1 = p.x + ux * gapA, y1 = p.y + uy * gapA, x2 = q.x - ux * gapB, y2 = q.y - uy * gapB;
     const d = 3.4 * Math.max(0.8, Math.min(view.s, 1.25));
     const lines = [];
-    const line = (offset, alpha) => lines.push(
+    const line = (offset, alpha, dashed) => lines.push(
       `<line x1="${x1 + nx * offset}" y1="${y1 + ny * offset}" x2="${x2 + nx * offset}" y2="${y2 + ny * offset}" ` +
-      `stroke="${INK}" stroke-width="2.2" stroke-linecap="round" opacity="${alpha * opacity}"/>`);
-    const v = order;
-    if (v <= 2) {
-      const f = clamp01(v - 1);
+      `stroke="${INK}" stroke-width="2.2" stroke-linecap="round" opacity="${alpha}"${dashed ? ' stroke-dasharray="4 4"' : ""}/>`);
+    if (order < 1) {
+      // a bond that is forming or breaking: dashed, fading with its order
+      if (order > 0.04) line(0, 0.25 + 0.75 * order, true);
+    } else if (order <= 2) {
+      const f = clamp01(order - 1);
       if (f === 0) line(0, 1);
       else { line(-d * f, 1); line(d * f, f); }
     } else {
-      line(0, 1); line(d, clamp01(v - 1)); line(-d, clamp01(v - 2));
+      line(0, 1); line(d, clamp01(order - 1)); line(-d, clamp01(order - 2));
     }
     return lines.join("");
   }
 
-  function atomMarkup(view, state, opacity, opts) {
+  function labelsMarkup(view, A, B, t, aMap, bMap) {
     const out = [];
-    for (const atom of state.atoms) {
+    const size = 18 * Math.max(0.85, Math.min(view.s, 1.1));
+    const draw = (state, atom, opacity) => {
+      if (!labelVisible(state, atom)) return;
       const p = view.at(atom.id);
-      if (labelVisible(state, atom)) {
-        out.push(`<text x="${p.x}" y="${p.y}" text-anchor="middle" dominant-baseline="central" font-size="${18 * Math.max(0.85, Math.min(view.s, 1.1))}" ` +
-          `font-weight="600" fill="${COLORS[atom.element] || INK}" opacity="${opacity}">${labelText(state, atom, true)}</text>`);
-      }
-    }
-    if (opts.lonePairs !== false) {
-      for (const atom of state.atoms) {
-        const count = M.lonePairCount(state, atom);
-        const radius = labelVisible(state, atom) ? 16 : 9;
-        const p = view.at(atom.id);
-        freeAngles(state, atom, count).forEach((angle) => {
-          const cx = p.x + radius * Math.cos(angle), cy = p.y + radius * Math.sin(angle);
-          const px = -Math.sin(angle) * 3, py = Math.cos(angle) * 3;
-          out.push(`<circle cx="${cx + px}" cy="${cy + py}" r="1.9" fill="${INK}" opacity="${opacity}"/>` +
-            `<circle cx="${cx - px}" cy="${cy - py}" r="1.9" fill="${INK}" opacity="${opacity}"/>`);
-        });
-      }
+      out.push(`<text x="${p.x}" y="${p.y}" text-anchor="middle" dominant-baseline="central" font-size="${size}" ` +
+        `font-weight="600" fill="${COLORS[atom.element] || INK}" opacity="${opacity}">${labelText(state, atom, true)}</text>`);
+    };
+    const ids = Object.keys(Object.assign({}, aMap, bMap)).map(Number);
+    for (const id of ids) {
+      const a = aMap[id], b = bMap[id];
+      const ta = a && labelVisible(A, a) ? labelText(A, a, true) : null;
+      const tb = b && labelVisible(B, b) ? labelText(B, b, true) : null;
+      if (ta === tb) { if (b) draw(B, b, 1); }
+      else { if (a) draw(A, a, 1 - t); if (b) draw(B, b, t); }
     }
     return out.join("");
   }
 
-  // One frame of the morph between structure A and structure B (t = 0 is A, t = 1 is B).
+  function lonePairsMarkup(view, state, opacity) {
+    const out = [];
+    for (const atom of state.atoms) {
+      const count = M.lonePairCount(state, atom);
+      const radius = labelVisible(state, atom) ? 16 : 9;
+      const p = view.at(atom.id);
+      freeAngles(state, atom, count).forEach((angle) => {
+        const cx = p.x + radius * Math.cos(angle), cy = p.y + radius * Math.sin(angle);
+        const px = -Math.sin(angle) * 3, py = Math.cos(angle) * 3;
+        out.push(`<circle cx="${cx + px}" cy="${cy + py}" r="1.9" fill="${INK}" opacity="${opacity}"/>` +
+          `<circle cx="${cx - px}" cy="${cy - py}" r="1.9" fill="${INK}" opacity="${opacity}"/>`);
+      });
+    }
+    return out.join("");
+  }
+
+  // One frame of the morph between state A and state B (t = 0 is A, t = 1 is B). Atoms may move, appear or
+  // disappear between the two, and bonds may form or break.
   function frame(view, A, B, t, opts) {
     opts = opts || {};
+    const aMap = byId(A.atoms), bMap = byId(B.atoms);
+    const at = (id) => {
+      const a = aMap[id] || bMap[id], b = bMap[id] || aMap[id];
+      return view.place(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    };
+    const v = { W: view.W, H: view.H, s: view.s, place: view.place, at };
     const out = [];
+
     for (const id of opts.highlight || []) {
-      const p = view.at(id);
+      const p = (aMap[id] || bMap[id]) ? at(id) : null;
       if (p) out.push(`<circle cx="${p.x}" cy="${p.y}" r="15" fill="#fde68a" opacity="0.9"/>`);
     }
-    const keyOf = (b) => Math.min(b.a, b.b) + "-" + Math.max(b.a, b.b);
-    const orderB = {};
-    for (const b of B.bonds) orderB[keyOf(b)] = b.order;
-    for (const b of A.bonds) {
-      const a = M.getAtom(A, b.a), c = M.getAtom(A, b.b);
-      const va = b.order, vb = orderB[keyOf(b)] !== undefined ? orderB[keyOf(b)] : b.order;
-      const gapA = labelVisible(A, a) || labelVisible(B, M.getAtom(B, b.a)) ? 11 : 0;
-      const gapB = labelVisible(A, c) || labelVisible(B, M.getAtom(B, b.b)) ? 11 : 0;
-      out.push(bondLines(view, a, c, va + (vb - va) * t, gapA, gapB, 1));
+
+    const entries = {};
+    for (const b of A.allBonds || A.bonds) entries[keyOf(b)] = { a: b.a, b: b.b, oa: b.order, ob: 0, wa: b.wedge ? b : null, wb: null };
+    for (const b of B.allBonds || B.bonds) {
+      const k = keyOf(b);
+      if (!entries[k]) entries[k] = { a: b.a, b: b.b, oa: 0, ob: 0, wa: null, wb: null };
+      entries[k].ob = b.order;
+      entries[k].wb = b.wedge ? b : null;
     }
-    if (A === B || t === 0) out.push(atomMarkup(view, A, 1, opts));
-    else if (t === 1) out.push(atomMarkup(view, B, 1, opts));
-    else { out.push(atomMarkup(view, A, 1 - t, opts)); out.push(atomMarkup(view, B, t, opts)); }
+    const showsLabel = (id) => (aMap[id] && labelVisible(A, aMap[id])) || (bMap[id] && labelVisible(B, bMap[id]));
+    for (const k of Object.keys(entries)) {
+      const e = entries[k];
+      const atomA = aMap[e.a] || bMap[e.a], atomB = aMap[e.b] || bMap[e.b];
+      if (!atomA || !atomB) continue;
+      const value = e.oa + (e.ob - e.oa) * t;
+      const gapA = showsLabel(e.a) ? 11 : 0, gapB = showsLabel(e.b) ? 11 : 0;
+      const w = t < 0.5 ? e.wa : e.wb;
+      if (w && value > 0.95 && value < 1.05) out.push(wedgeLines(v, atomA, atomB, w.wedge, w.wedge_from, gapA, gapB));
+      else out.push(bondLines(v, atomA, atomB, value, gapA, gapB));
+    }
+
+    out.push(labelsMarkup(v, A, B, t, aMap, bMap));
+    if (opts.lonePairs !== false) {
+      if (A === B || t === 0) out.push(lonePairsMarkup(v, A, 1));
+      else if (t === 1) out.push(lonePairsMarkup(v, B, 1));
+      else { out.push(lonePairsMarkup(v, A, 1 - t)); out.push(lonePairsMarkup(v, B, t)); }
+    }
     return out.join("");
   }
 
@@ -152,8 +221,8 @@
       const info2 = partial[Math.min(b.a, b.b) + "-" + Math.max(b.a, b.b)];
       const gapA = labelVisible(drawn, a) || info.atoms.some((x) => x.id === a.id) ? 11 : 0;
       const gapB = labelVisible(drawn, c) || info.atoms.some((x) => x.id === c.id) ? 11 : 0;
-      if (!info2) { out.push(bondLines(view, a, c, b.order, gapA, gapB, 1)); continue; }
-      out.push(bondLines(view, a, c, info2.min, gapA, gapB, 1));
+      if (!info2) { out.push(bondLines(view, a, c, b.order, gapA, gapB)); continue; }
+      out.push(bondLines(view, a, c, info2.min, gapA, gapB));
       const p = view.at(a.id), q = view.at(c.id);
       const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
       const nx = -dy / len, ny = dx / len, off = info2.min === 1 ? 4.5 : 8;
@@ -178,27 +247,26 @@
     return out.join("");
   }
 
-  // Curved electron-pushing arrows. `progress` runs 0..1 (the arrow is drawn out along its length).
+  // Curved electron-pushing arrows, drawn on the positions of `state`. `progress` runs 0..1.
   function arrows(view, state, list, progress) {
-    const points = state.atoms.map((a) => view.at(a.id));
+    const at = {};
+    for (const a of state.atoms) at[a.id] = view.place(a.x, a.y);
+    const points = Object.keys(at).map((k) => at[k]);
     const cx = points.reduce((s, p) => s + p.x, 0) / points.length;
     const cy = points.reduce((s, p) => s + p.y, 0) / points.length;
 
     function endpoint(ref) {
       if (ref.type === "bond") {
-        const p = view.at(ref.a), q = view.at(ref.b);
+        const p = at[ref.a], q = at[ref.b];
         return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
       }
-      const atom = M.getAtom(state, ref.atom);
-      const p = view.at(ref.atom);
+      const p = at[ref.atom];
       const neighbours = M.neighbors(state, ref.atom);
-      let angle;
-      if (neighbours.length === 0) angle = -Math.PI / 2;
-      else {
-        const sx = neighbours.reduce((s, n) => s + (view.at(n.atom.id).x - p.x), 0);
-        const sy = neighbours.reduce((s, n) => s + (view.at(n.atom.id).y - p.y), 0);
+      let angle = -Math.PI / 2;
+      if (neighbours.length) {
+        const sx = neighbours.reduce((s, n) => s + (at[n.atom.id].x - p.x), 0);
+        const sy = neighbours.reduce((s, n) => s + (at[n.atom.id].y - p.y), 0);
         angle = Math.atan2(-sy, -sx);   // away from the bonds, where the lone pair is
-        if (atom.element === "C" && neighbours.length >= 2) angle = Math.atan2(-sy, -sx);
       }
       return { x: p.x + 14 * Math.cos(angle), y: p.y + 14 * Math.sin(angle) };
     }

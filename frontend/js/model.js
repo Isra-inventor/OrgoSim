@@ -132,6 +132,18 @@
       }
     }
     bond.order = next;
+    if (bond.order !== 1) delete bond.wedge;   // wedges and dashes only belong on single bonds
+    return { ok: true };
+  }
+
+  // Wedge / dash tool: the narrow end sits on `fromId` (the stereocentre).
+  // Clicking again goes solid wedge -> hashed dash -> plain; clicking near the other end moves the narrow end.
+  function cycleWedge(state, bond, fromId) {
+    if (bond.order !== 1) return { ok: false, message: "Wedges and dashes go on single bonds." };
+    const w = bond.wedge;
+    if (!w || w.from !== fromId) bond.wedge = { type: "up", from: fromId };
+    else if (w.type === "up") bond.wedge = { type: "down", from: fromId };
+    else delete bond.wedge;
     return { ok: true };
   }
 
@@ -205,7 +217,10 @@
         lone_pairs: lonePairCount(state, a),
       })),
       bonds: state.bonds.filter((b) => !keep || (keep.has(b.a) && keep.has(b.b)))
-        .map((b) => ({ a: b.a, b: b.b, order: b.order })),
+        .map((b) => ({
+          a: b.a, b: b.b, order: b.order,
+          wedge: b.wedge ? b.wedge.type : null, wedge_from: b.wedge ? b.wedge.from : null,
+        })),
     };
   }
 
@@ -213,6 +228,6 @@
     ELEMENTS, ELECTRONEGATIVITY, VALENCE_ELECTRONS, allowedValences, maxValence, chargeText,
     createState, snapshot, restore, getAtom, findBond, neighbors, bondOrderSum,
     implicitHydrogens, lonePairCount, hasRoom, roomMessage,
-    addAtom, removeAtom, removeBond, cycleBond, connect, setElement, setCharge, toGraph, components,
+    addAtom, removeAtom, removeBond, cycleBond, cycleWedge, connect, setElement, setCharge, toGraph, components,
   };
 })(window);

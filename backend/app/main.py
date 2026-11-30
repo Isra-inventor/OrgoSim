@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from app.analysis import analyze_graph
 from app.chem import graph_to_3d, graph_to_molblock, smiles_to_molblock
 from app.conformers import scan_dihedral
+from app.reactions import predict_reaction, reagent_options
 from app.resonance import analyze_resonance
 from app.stereo import enumerate_stereoisomers
 
@@ -31,11 +32,22 @@ class BondIn(BaseModel):
     a: int
     b: int
     order: int = 1
+    wedge: Optional[str] = None        # "up" (solid wedge) or "down" (hashed), drawn from wedge_from
+    wedge_from: Optional[int] = None
 
 
 class GraphRequest(BaseModel):
     atoms: List[AtomIn]
     bonds: List[BondIn]
+
+
+class PredictRequest(BaseModel):
+    atoms: List[AtomIn]
+    bonds: List[BondIn]
+    reagent: str
+    solvent: Optional[str] = None
+    heat: bool = False
+    site: Optional[int] = None      # id of the carbon that carries the halogen, when there are several
 
 
 class ScanRequest(BaseModel):
@@ -90,6 +102,18 @@ def stereoisomers(req: GraphRequest):
 def scan(req: ScanRequest):
     data = req.model_dump()
     return _run(scan_dihedral, {"atoms": data["atoms"], "bonds": data["bonds"]}, data["a"], data["b"])
+
+
+@app.get("/api/reactions/options")
+def reaction_options():
+    return reagent_options()
+
+
+@app.post("/api/reactions/predict")
+def reactions_predict(req: PredictRequest):
+    data = req.model_dump()
+    graph = {"atoms": data["atoms"], "bonds": data["bonds"]}
+    return _run(predict_reaction, graph, data["reagent"], data["solvent"], data["heat"], data["site"])
 
 
 # Serve the website itself. This must come after the API routes.

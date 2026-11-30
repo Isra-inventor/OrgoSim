@@ -3,6 +3,7 @@ from rdkit.Chem import Descriptors, rdMolDescriptors
 
 from app.chem import graph_to_mol
 from app.conformers import rotatable_bonds
+from app.reactions import find_sites
 from app.rules import ELECTRONEGATIVITY
 from app.resonance import analyze_resonance
 from app.stereo import enumerate_stereoisomers
@@ -126,6 +127,7 @@ def analyze_graph(graph):
         })
 
     centers = Chem.FindMolChiralCenters(mol, includeUnassigned=True, useLegacyImplementation=False)
+    stereo_drawn = [{"atom": id_of[i], "code": code} for i, code in centers]
     resonance_count = analyze_resonance(graph)["count"]
     stereo = enumerate_stereoisomers(graph, draw=False)
     bonds = rotatable_bonds(graph)
@@ -142,10 +144,12 @@ def analyze_graph(graph):
         "atoms": atoms,
         "functional_groups": find_functional_groups(mol, id_of),
         "stereocenters": len(centers),
+        "stereo_drawn": stereo_drawn,        # [{"atom": id, "code": "R" | "S" | "?"}]
         "lenses": {
             "resonance": resonance_count if resonance_count > 1 else 0,
             "stereoisomers": stereo["count"] if stereo["isomers"] else 0,
             "conformations": bonds,
             "polarity": polar_bonds,
+            "reactions": len(find_sites(mol, id_of)),      # carbons that carry a Cl, Br or I
         },
     }

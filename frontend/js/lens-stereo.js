@@ -40,7 +40,8 @@
       cardsEl.innerHTML = isomers.map((iso) =>
         '<button class="card-s stereo-card" data-i="' + iso.index + '">' + iso.svg +
         '<div class="tags"><span class="tag strong">' + escapeHtml(label(iso)) + "</span>" +
-        (iso.meso ? '<span class="tag meso">meso</span>' : "") + '<span class="rel"></span></div></button>').join("");
+        (iso.meso ? '<span class="tag meso">meso</span>' : "") + (iso.as_drawn ? '<span class="tag drawn">as drawn</span>' : "") +
+        '<span class="rel"></span></div></button>').join("");
 
       function isEnantiomers(a, b) {
         return isomers[a].enantiomer === b;
@@ -114,7 +115,8 @@
         const card = e.target.closest(".stereo-card");
         if (card) select(Number(card.dataset.i));
       });
-      select(0);
+      const drawn = isomers.findIndex((iso) => iso.as_drawn);
+      select(drawn >= 0 ? drawn : 0);
     }
   }
 

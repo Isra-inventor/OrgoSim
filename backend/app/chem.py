@@ -1,5 +1,6 @@
 from rdkit import Chem
 from rdkit.Chem import AllChem
+from rdkit.Geometry import Point3D
 
 BOND_TYPES = {
     1: Chem.BondType.SINGLE,
@@ -109,8 +110,9 @@ def smiles_to_molblock(smiles):
 def graph_to_mol(graph):
     """Build a validated RDKit molecule (no 3D yet) from the editor's drawing.
 
-    graph = {"atoms": [{"id", "element", "charge"}, ...],
-             "bonds": [{"a", "b", "order"}, ...]}
+    graph = {"atoms": [{"id", "element", "charge", "x", "y"}, ...],
+             "bonds": [{"a", "b", "order", "wedge", "wedge_from"}, ...]}
+    (wedge is "up" or "down", optional; wedge_from is the narrow-end atom id.)
 
     Returns (mol, id_of) where id_of maps RDKit atom index -> editor atom id.
     Raises ValueError with a readable message if the drawing is invalid.
@@ -141,6 +143,7 @@ def graph_to_mol(graph):
         id_of[index] = atom_id
 
     seen_pairs = set()
+    wedge_bonds = []   # (narrow-end atom id, other atom id, "up" or "down")
     for bond in bonds:
         a, b, order = bond["a"], bond["b"], bond.get("order", 1)
         if a not in index_of or b not in index_of:
@@ -153,7 +156,15 @@ def graph_to_mol(graph):
         if pair in seen_pairs:
             raise ValueError("Atoms %s and %s are bonded twice." % (a, b))
         seen_pairs.add(pair)
-        rw.AddBond(index_of[a], index_of[b], BOND_TYPES[order])
+        wedge = bond.get("wedge")
+        wedge_from = bond.get("wedge_from")
+        if wedge in ("up", "down") and order == 1 and wedge_from in (a, b):
+            # The narrow end of a wedge is the stereocentre, and RDKit reads it as the bond's begin atom.
+            other = b if wedge_from == a else a
+            rw.AddBond(index_of[wedge_from], index_of[other], BOND_TYPES[order])
+            wedge_bonds.append((wedge_from, other, wedge))
+        else:
+            rw.AddBond(index_of[a], index_of[b], BOND_TYPES[order])
 
     mol = rw.GetMol()
     try:
@@ -168,7 +179,24 @@ def graph_to_mol(graph):
     except Chem.MolSanitizeException as error:
         raise ValueError("That structure is not chemically valid: %s" % error)
 
+    if wedge_bonds:
+        _apply_wedges(mol, atoms, index_of, wedge_bonds)
     return mol, id_of
+
+
+def _apply_wedges(mol, atoms, index_of, wedge_bonds):
+    """Turn the drawing's wedges and dashes into tetrahedral stereochemistry (chiral tags)."""
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    conf.Set3D(False)
+    for atom in atoms:
+        # The screen's y axis points down, RDKit's points up.
+        conf.SetAtomPosition(index_of[atom["id"]], Point3D(float(atom.get("x", 0)), -float(atom.get("y", 0)), 0.0))
+    mol.AddConformer(conf, assignId=True)
+    for begin, end, kind in wedge_bonds:
+        bond = mol.GetBondBetweenAtoms(index_of[begin], index_of[end])
+        bond.SetBondDir(Chem.BondDir.BEGINWEDGE if kind == "up" else Chem.BondDir.BEGINDASH)
+    Chem.AssignChiralTypesFromBondDirs(mol)
+    Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
 
 
 def graph_to_molblock(graph):
